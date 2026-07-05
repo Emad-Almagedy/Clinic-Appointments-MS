@@ -29,8 +29,16 @@ async def login_for_access_token(
     user = result.scalars().first()
 
 
-    # if there is no user or password is not verified 
-    if not user or not verify_password(form_data.password, user.hashed_password):
+    # mitigate timing attacks by always calculating a password hash
+    if not user:
+        hash_password(form_data.password)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        
+    if not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",

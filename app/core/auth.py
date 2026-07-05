@@ -55,8 +55,8 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     return encoded_jwt
 
 
-def verify_access_token(token: str) -> str | None:
-    """Verify a JWT access token and return the subject (user id) if valid."""
+def verify_access_token(token: str) -> dict | None:
+    """Verify a JWT access token and return the payload if valid."""
     try:
         payload = jwt.decode(
             token,
@@ -70,37 +70,36 @@ def verify_access_token(token: str) -> str | None:
         return None
     except jwt.InvalidTokenError:
         return None
-    # else extract the sub ( user ID or data)
+    # else return the full payload
     else:
-        return payload.get("sub")
+        return payload
 
 
 # --- fetch the current user ---
 async def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    db: AsyncSession = Depends(get_db),
+    token: str = Depends(oauth2_scheme)
 ) -> User:
-    user_id = verify_access_token(token)
+    payload = verify_access_token(token)
 
-    if not user_id:
+    if not payload or not payload.get("sub") or not payload.get("role"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
+            detail="Invalid token structure: missing user id or role",
         )
 
     try:
-        user_uuid = uuid.UUID(user_id)
+        user_uuid = uuid.UUID(payload.get("sub"))
     except ValueError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token format")
 
-    # user = await db.get(User, user_uuid)
-    result = await db.execute(select(User).where(User.id == user_uuid))
-    user = result.scalars().first()
-
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
-    if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is inactive")
+    # build a lightweight user object from token payload to avoid DB queries
+    user = User(
+        id=user_uuid,
+        email=payload.get("email", ""),
+        full_name=payload.get("name", ""),
+        role=payload.get("role"),
+        is_active=True
+    )
 
     return user    
 
